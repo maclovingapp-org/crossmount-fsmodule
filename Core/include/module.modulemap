@@ -1,0 +1,4 @@
+module CMFS {
+    header "cmfs.h"
+    export *
+}
