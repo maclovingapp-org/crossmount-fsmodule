@@ -11,7 +11,7 @@
 
 #include "cmfs_internal.h"
 
-#define CMFS_VERSION "1.0.0 (ntfs-3g 2022.10.3, lwext4 1.0.0+58bcf89)"
+#define CMFS_VERSION "1.0.0 (ntfs-3g 2026.12.17, lwext4 1.0.0+58bcf89)"
 
 const char *cmfs_version(void) { return CMFS_VERSION; }
 
@@ -311,8 +311,21 @@ int cmfs_lookup(cmfs_volume *vol, cmfs_ino dir, const char *name, size_t namelen
     LOCKED(vol->be->lookup(vol, dir, name, namelen, out));
 }
 
+/* A damaged or malicious disk can hold names like "../../x" or "". Handed to macOS as one directory
+ * entry, such a name would make a program that copies the folder write somewhere else, so it is
+ * left out. The files stay on the disk, and lookups already refuse these names. */
+typedef struct name_filter { cmfs_readdir_cb cb; void *ctx; } name_filter;
+
+static int filter_names(void *ctx, const char *name, size_t namelen, cmfs_ino ino, uint32_t type, uint64_t cookie,
+                        uint64_t next_cookie) {
+    const name_filter *f = ctx;
+    if (bad_name(name, namelen)) return 0;
+    return f->cb(f->ctx, name, namelen, ino, type, cookie, next_cookie);
+}
+
 int cmfs_readdir(cmfs_volume *vol, cmfs_ino dir, uint64_t cookie, cmfs_readdir_cb cb, void *ctx) {
-    LOCKED(vol->be->readdir(vol, dir, cookie, cb, ctx));
+    name_filter f = { cb, ctx };
+    LOCKED(vol->be->readdir(vol, dir, cookie, filter_names, &f));
 }
 
 int cmfs_create(cmfs_volume *vol, cmfs_ino dir, const char *name, size_t namelen, uint32_t mode, cmfs_attr *out) {

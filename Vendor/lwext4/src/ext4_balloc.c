@@ -148,10 +148,22 @@ ext4_balloc_verify_bitmap_csum(struct ext4_sblock *sb,
 #define ext4_balloc_verify_bitmap_csum(...) true
 #endif
 
+/* CROSSMOUNT: block numbers to free come from the inode, which can be damaged. Freeing a block outside the
+ * volume would change some other group's bitmap. */
+static bool ext4_balloc_can_free(struct ext4_sblock *sb, ext4_fsblk_t first, uint32_t count)
+{
+	uint64_t total = ext4_sb_get_blocks_cnt(sb);
+
+	return count && first > ext4_get32(sb, first_data_block) && first < total && count <= total - first;
+}
+
 int ext4_balloc_free_block(struct ext4_inode_ref *inode_ref, ext4_fsblk_t baddr)
 {
 	struct ext4_fs *fs = inode_ref->fs;
 	struct ext4_sblock *sb = &fs->sb;
+
+	if (!ext4_balloc_can_free(sb, baddr, 1))
+		return EIO;
 
 	uint32_t bg_id = ext4_balloc_get_bgid_of_block(sb, baddr);
 	uint32_t index_in_group = ext4_fs_addr_to_idx_bg(sb, baddr);
@@ -167,6 +179,11 @@ int ext4_balloc_free_block(struct ext4_inode_ref *inode_ref, ext4_fsblk_t baddr)
 	/* Load block with bitmap */
 	ext4_fsblk_t bitmap_block_addr =
 	    ext4_bg_get_block_bitmap(bg, sb);
+
+	if (bitmap_block_addr == baddr) {
+		ext4_fs_put_block_group_ref(&bg_ref);
+		return EIO;
+	}
 
 	struct ext4_block bitmap_block;
 
@@ -238,6 +255,9 @@ int ext4_balloc_free_blocks(struct ext4_inode_ref *inode_ref,
 	struct ext4_fs *fs = inode_ref->fs;
 	struct ext4_sblock *sb = &fs->sb;
 
+	if (!ext4_balloc_can_free(sb, first, count))
+		return EIO;
+
 	/* Compute indexes */
 	uint32_t bg_first = ext4_balloc_get_bgid_of_block(sb, first);
 
@@ -269,6 +289,11 @@ int ext4_balloc_free_blocks(struct ext4_inode_ref *inode_ref,
 
 		/* Load block with bitmap */
 		ext4_fsblk_t bitmap_blk = ext4_bg_get_block_bitmap(bg, sb);
+
+		if (bitmap_blk >= start_block && bitmap_blk - start_block < blk_cnt) {
+			ext4_fs_put_block_group_ref(&bg_ref);
+			return EIO;
+		}
 
 		struct ext4_block blk;
 		rc = ext4_trans_block_get(fs->bdev, &blk, bitmap_blk);

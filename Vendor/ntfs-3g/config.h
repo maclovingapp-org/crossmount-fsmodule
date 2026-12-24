@@ -1,5 +1,5 @@
 /*
- * config.h - hand-written configuration of the vendored ntfs-3g 2022.10.3 for macOS 26+ on
+ * config.h - hand-written configuration of the vendored ntfs-3g 2026.12.17 for macOS 26+ on
  * Apple silicon (arm64). There is no autotools run in Crossmount: this file replaces the
  * config.h that ./configure would generate. Every value was checked against the macOS SDK.
  *
@@ -20,12 +20,12 @@
 
 #define PACKAGE "ntfs-3g"
 #define PACKAGE_NAME "ntfs-3g"
-#define PACKAGE_VERSION "2022.10.3"
-#define PACKAGE_STRING "ntfs-3g 2022.10.3"
+#define PACKAGE_VERSION "2026.12.17"
+#define PACKAGE_STRING "ntfs-3g 2026.12.17"
 #define PACKAGE_TARNAME "ntfs-3g"
 #define PACKAGE_BUGREPORT "ntfs-3g-devel@lists.sf.net"
 #define PACKAGE_URL ""
-#define VERSION "2022.10.3"
+#define VERSION "2026.12.17"
 
 /* Headers present in the macOS SDK. */
 #define STDC_HEADERS 1

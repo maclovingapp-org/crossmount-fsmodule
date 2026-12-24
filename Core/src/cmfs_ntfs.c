@@ -1,6 +1,6 @@
 /*
  * cmfs_ntfs.c - the NTFS backend of the Crossmount file system core, on top of the vendored
- * libntfs-3g 2022.10.3.
+ * libntfs-3g 2026.12.17.
  *
  * Copyright (c) 2026 Macloving. GPL-2.0-or-later, see FSModule/LICENSE.
  *
@@ -86,7 +86,9 @@ static void quiet_library(void) {
 
 /* NTFS time (100 ns since 1601, UTC) <-> timespec, with floor division for dates before 1970. */
 static struct timespec nt2ts(ntfs_time t) {
-    s64 v = sle64_to_cpu(t) - NTFS_TIME_OFFSET;
+    s64 v;
+    /* A damaged record can hold any 64-bit value. */
+    if (__builtin_sub_overflow(sle64_to_cpu(t), (s64)NTFS_TIME_OFFSET, &v)) v = INT64_MIN;
     s64 sec = v / 10000000, rem = v % 10000000;
     if (rem < 0) { rem += 10000000; sec--; }
     struct timespec ts = { .tv_sec = (time_t)sec, .tv_nsec = (long)(rem * 100) };
@@ -94,7 +96,10 @@ static struct timespec nt2ts(ntfs_time t) {
 }
 
 static ntfs_time ts2nt(struct timespec ts) {
-    s64 v = (s64)ts.tv_sec * 10000000 + (s64)(ts.tv_nsec / 100) + NTFS_TIME_OFFSET;
+    s64 v;
+    if (__builtin_mul_overflow((s64)ts.tv_sec, (s64)10000000, &v)
+        || __builtin_add_overflow(v, (s64)(ts.tv_nsec / 100) + (s64)NTFS_TIME_OFFSET, &v))
+        v = ts.tv_sec < 0 ? 0 : INT64_MAX;
     return cpu_to_sle64(v);
 }
 

@@ -177,14 +177,16 @@ static BOOL ntfs_check_restart_area(RESTART_PAGE_HEADER *rp)
 	ra_ofs = le16_to_cpu(rp->restart_area_offset);
 	ra = (RESTART_AREA*)((u8*)rp + ra_ofs);
 	/*
-	 * Everything before ra->file_size must be before the first word
-	 * protected by an update sequence number.  This ensures that it is
-	 * safe to access ra->client_array_offset.
+	 * The fixed RESTART_AREA prefix must be entirely before the first
+	 * MST-protected sector word.  Fixups have not been applied yet, so this
+	 * makes every fixed field accessed below safe to read.
+	 *
+	 * The subsequent client_array_offset check bounds any format-specific
+	 * extension before the client array.
 	 */
-	if (ra_ofs + offsetof(RESTART_AREA, file_size) >
-			NTFS_BLOCK_SIZE - sizeof(u16)) {
-		ntfs_log_error("$LogFile restart area specifies "
-				"inconsistent file offset.\n");
+	if (ra_ofs + sizeof(RESTART_AREA) > NTFS_BLOCK_SIZE - sizeof(u16)) {
+		ntfs_log_error("$LogFile restart area extends into the first "
+				"MST-protected sector word.\n");
 		return FALSE;
 	}
 	/*
@@ -399,8 +401,7 @@ static int ntfs_check_and_load_restart_page(ntfs_attr *log_na,
 	 */
 	if ((le32_to_cpu(rp->system_page_size)
 			> (u32)(le16_to_cpu(rp->usa_count) - 1)*NTFS_BLOCK_SIZE)
-	   || (le32_to_cpu(rp->system_page_size)
-			> le64_to_cpu(log_na->data_size)))
+	   || (le32_to_cpu(rp->system_page_size) > log_na->data_size))
 		return (EINVAL);
 	trp = ntfs_malloc(le32_to_cpu(rp->system_page_size));
 	if (!trp)
@@ -467,7 +468,7 @@ static int ntfs_check_and_load_restart_page(ntfs_attr *log_na,
 		*wrp = trp;
 	else {
 err_out:
-		free(trp);
+		ntfs_free(trp);
 	}
 	return err;
 }
@@ -607,7 +608,7 @@ BOOL ntfs_check_logfile(ntfs_attr *log_na, RESTART_PAGE_HEADER **rp)
 			pos = NTFS_BLOCK_SIZE >> 1;
 	}
 	if (kaddr) {
-		free(kaddr);
+		ntfs_free(kaddr);
 		kaddr = NULL;
 	}
 	if (logfile_is_empty) {
@@ -632,13 +633,13 @@ is_empty:
 		if (rstr2_lsn > rstr1_lsn) {
 			ntfs_log_debug("Using second restart page as it is more "
 					"recent.\n");
-			free(rstr1_ph);
+			ntfs_free(rstr1_ph);
 			rstr1_ph = rstr2_ph;
 			/* rstr1_lsn = rstr2_lsn; */
 		} else {
 			ntfs_log_debug("Using first restart page as it is more "
 					"recent.\n");
-			free(rstr2_ph);
+			ntfs_free(rstr2_ph);
 		}
 		rstr2_ph = NULL;
 	}
@@ -646,13 +647,13 @@ is_empty:
 	if (rp)
 		*rp = rstr1_ph;
 	else
-		free(rstr1_ph);
+		ntfs_free(rstr1_ph);
 	ntfs_log_trace("Done.\n");
 	return TRUE;
 err_out:
-	free(kaddr);
-	free(rstr1_ph);
-	free(rstr2_ph);
+	ntfs_free(kaddr);
+	ntfs_free(rstr1_ph);
+	ntfs_free(rstr2_ph);
 	return FALSE;
 }
 

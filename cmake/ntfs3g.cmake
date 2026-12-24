@@ -1,4 +1,4 @@
-# ntfs3g.cmake - the vendored libntfs-3g 2022.10.3 as the static library target `ntfs3g`.
+# ntfs3g.cmake - the vendored libntfs-3g 2026.12.17 as the static library target `ntfs3g`.
 #
 # No autotools: Vendor/ntfs-3g/config.h is hand-written for macOS 26+ on arm64.
 # win32_io.c is left out (Windows only). unix_io.c is kept: the core never uses it (it brings

@@ -66,8 +66,9 @@ void ntfs_index_entry_mark_dirty(ntfs_index_context *ictx)
 {
 	if (ictx->is_in_root)
 		ntfs_inode_mark_dirty(ictx->actx->ntfs_ino);
-	else
+	else if (ictx->ib != NULL) {
 		ictx->ib_dirty = TRUE;
+	}
 }
 
 static s64 ntfs_ib_vcn_to_pos(ntfs_index_context *icx, VCN vcn)
@@ -154,7 +155,7 @@ static void ntfs_index_ctx_free(ntfs_index_context *icx)
 			/* FIXME: Error handling!!! */
 			ntfs_ib_write(icx, icx->ib);
 		}
-		free(icx->ib);
+		ntfs_free(icx->ib);
 	}
 	
 	ntfs_attr_close(icx->ia_na);
@@ -169,7 +170,7 @@ static void ntfs_index_ctx_free(ntfs_index_context *icx)
 void ntfs_index_ctx_put(ntfs_index_context *icx)
 {
 	ntfs_index_ctx_free(icx);
-	free(icx);
+	ntfs_free(icx);
 }
 
 /**
@@ -504,6 +505,8 @@ int ntfs_index_block_inconsistent(const INDEX_BLOCK *ib, u32 block_size,
 				(unsigned long long)inum);
 		return -1;
 	}
+	if (ntfs_ie_stream_inconsistent(&ib->index, inum))
+		return -1;
 
 	return (0);
 }
@@ -560,7 +563,40 @@ int ntfs_index_entry_inconsistent(const INDEX_ENTRY *ie,
 	return (ret);
 }
 
-/** 
+int ntfs_ie_stream_inconsistent(const INDEX_HEADER *ih, u64 inum)
+{
+	const u8 *ies_start = (const u8 *)ih + le32_to_cpu(ih->entries_offset);
+	const u8 *ies_end = (const u8 *)ih + le32_to_cpu(ih->index_length);
+	const u8 *ie;
+
+	ntfs_log_trace("Entering\n");
+
+	for (ie = ies_start; ie < ies_end; ) {
+		u32 len;
+		const INDEX_ENTRY *ent = (const INDEX_ENTRY *)ie;
+
+		if ((size_t)(ies_end - ie) < sizeof(INDEX_ENTRY_HEADER))
+			goto err;
+		len = le16_to_cpu(ent->length);
+		if (len < sizeof(INDEX_ENTRY_HEADER) || (len & 7))
+			goto err;
+		if ((size_t)(ies_end - ie) < len)
+			goto err;
+		if (ent->ie_flags & INDEX_ENTRY_END) {
+			/* END must terminate the stream exactly. */
+			if (ie + len != ies_end)
+				goto err;
+			return 0;
+		}
+		ie += len;
+	}
+err:
+	ntfs_log_error("Corrupt index entry stream in inode %lld\n",
+			(long long)inum);
+	return -1;
+}
+
+/**
  * Find a key in the index block.
  * 
  * Return values:
@@ -779,7 +815,7 @@ int ntfs_index_lookup(const void *key, const int key_len, ntfs_index_context *ic
 	
 	if (!key || key_len <= 0) {
 		errno = EINVAL;
-		ntfs_log_perror("key: %p  key_len: %d", key, key_len);
+		ntfs_log_perror("key_len: %d", key_len);
 		return -1;
 	}
 
@@ -883,7 +919,7 @@ err_lookup:
 		ntfs_attr_put_search_ctx(icx->actx);
 		icx->actx = NULL;
 	}
-	free(ib);
+	ntfs_free(ib);
 	if (!err)
 		err = EIO;
 	errno = err;
@@ -998,7 +1034,7 @@ static int ntfs_ibm_modify(ntfs_index_context *icx, VCN vcn, int set)
 {
 	u8 byte;
 	s64 pos = ntfs_ibm_vcn_to_pos(icx, vcn);
-	u32 bpos = pos / 8;
+	s64 bpos = pos / 8;
 	u32 bit = 1 << (pos % 8);
 	ntfs_attr *na;
 	int ret = STATUS_ERROR;
@@ -1085,20 +1121,22 @@ out:
 	if (ntfs_ibm_set(icx, vcn))
 		vcn = (VCN)-1;
 	
-	free(bm);
+	ntfs_free(bm);
 	return vcn;
 }
 
 static INDEX_BLOCK *ntfs_ir_to_ib(INDEX_ROOT *ir, VCN ib_vcn)
 {
+	u32 ib_size;
 	INDEX_BLOCK *ib;
 	INDEX_ENTRY *ie_last;
 	char *ies_start, *ies_end;
-	int i;
+	u32 i;
 	
 	ntfs_log_trace("Entering\n");
-	
-	ib = ntfs_ib_alloc(ib_vcn, le32_to_cpu(ir->index_block_size), LEAF_NODE);
+
+	ib_size = le32_to_cpu(ir->index_block_size);
+	ib = ntfs_ib_alloc(ib_vcn, ib_size, LEAF_NODE);
 	if (!ib)
 		return NULL;
 	
@@ -1109,7 +1147,19 @@ static INDEX_BLOCK *ntfs_ir_to_ib(INDEX_ROOT *ir, VCN ib_vcn)
 	 * Copy all entries, including the termination entry
 	 * as well, which can never have any data.
 	 */
-	i = (char *)ie_last - ies_start + le16_to_cpu(ie_last->length);
+	i = (u32)((char *)ie_last - ies_start + le16_to_cpu(ie_last->length));
+
+	if (offsetof(INDEX_BLOCK, index) + le32_to_cpu(ib->index.entries_offset)
+			+ i > ib_size)
+	{
+		ntfs_log_error("Last entry in index root overflows the index "
+				"block size: %d (index block size: %lu)\n",
+				i, (unsigned long)ib_size);
+		ntfs_free(ib);
+		errno = EIO;
+		return NULL;
+	}
+
 	memcpy(ntfs_ie_get_first(&ib->index), ies_start, i);
 	
 	ib->index.ih_flags = ir->index.ih_flags;
@@ -1142,9 +1192,11 @@ static void ntfs_ir_nill(INDEX_ROOT *ir)
 static int ntfs_ib_copy_tail(ntfs_index_context *icx, INDEX_BLOCK *src,
 			     INDEX_ENTRY *median, VCN new_vcn)
 {
+	int ret;
 	u8 *ies_end;
 	INDEX_ENTRY *ie_head;		/* first entry after the median */
-	int tail_size, ret;
+	u32 tail_size;
+	int dst_capacity;
 	INDEX_BLOCK *dst;
 	
 	ntfs_log_trace("Entering\n");
@@ -1157,14 +1209,33 @@ static int ntfs_ib_copy_tail(ntfs_index_context *icx, INDEX_BLOCK *src,
 	ie_head = ntfs_ie_get_next(median);
 	
 	ies_end = (u8 *)ntfs_ie_get_end(&src->index);
-	tail_size = ies_end - (u8 *)ie_head;
+	tail_size = (u32)(ies_end - (u8 *)ie_head);
+	dst_capacity = (int)(le32_to_cpu(dst->index.allocated_size)
+			     - le32_to_cpu(dst->index.entries_offset));
+
+	/*
+	 * src->index.entries_offset (on-disk, only required to be >=
+	 * sizeof(INDEX_HEADER) by ntfs_index_block_inconsistent) may be smaller
+	 * than dst's, which ntfs_ib_alloc fixes (40 on a 4 KiB block).  When
+	 * the median lands near the start of the source stream the gap lets
+	 * tail_size exceed dst's usable space.  The < 0 guard catches a
+	 * negative tail_size before memcpy sign-extends it into a huge size_t.
+	 */
+	if (tail_size < 0 || tail_size > dst_capacity) {
+		ntfs_log_error("Invalid tail_size %d (dst capacity %d) in "
+				"ntfs_ib_copy_tail\n", tail_size, dst_capacity);
+		ntfs_free(dst);
+		errno = EIO;
+		return STATUS_ERROR;
+	}
+
 	memcpy(ntfs_ie_get_first(&dst->index), ie_head, tail_size);
 	
 	dst->index.index_length = cpu_to_le32(tail_size + 
 					      le32_to_cpu(dst->index.entries_offset));
 	ret = ntfs_ib_write(icx, dst);
 
-	free(dst);
+	ntfs_free(dst);
 	return ret;
 }
 
@@ -1302,7 +1373,7 @@ retry :
 	
 	ret = STATUS_OK;
 err_out:
-	free(ib);
+	ntfs_free(ib);
 	ntfs_attr_put_search_ctx(ctx);
 out:
 	return ret;
@@ -1379,12 +1450,19 @@ static int ntfs_ir_make_space(ntfs_index_context *icx, int data_size)
 static int ntfs_ie_add_vcn(INDEX_ENTRY **ie)
 {
 	INDEX_ENTRY *p, *old = *ie;
-	 
-	old->length = cpu_to_le16(le16_to_cpu(old->length) + sizeof(VCN));
-	p = realloc(old, le16_to_cpu(old->length));
+	u32 new_length = le16_to_cpu(old->length) + (u32)sizeof(VCN);
+
+	if (new_length > 0xffff) {
+		ntfs_log_error("Index entry of length %u cannot hold a VCN\n",
+				(unsigned)le16_to_cpu(old->length));
+		errno = EIO;
+		return STATUS_ERROR;
+	}
+	p = ntfs_realloc(old, new_length);
 	if (!p)
 		return STATUS_ERROR;
 	
+	p->length = cpu_to_le16(new_length);
 	p->ie_flags |= INDEX_ENTRY_NODE;
 	*ie = p;
 
@@ -1416,7 +1494,7 @@ static int ntfs_ih_insert(INDEX_HEADER *ih, INDEX_ENTRY *orig_ie, VCN new_vcn,
 	ntfs_ie_set_vcn(ie_node, old_vcn);
 	ret = STATUS_OK;
 out:	
-	free(ie);
+	ntfs_free(ie);
 	
 	return ret;
 }
@@ -1426,7 +1504,7 @@ static VCN ntfs_icx_parent_vcn(ntfs_index_context *icx)
 	return icx->parent_vcn[icx->pindex];
 }
 
-static VCN ntfs_icx_parent_pos(ntfs_index_context *icx)
+static int ntfs_icx_parent_pos(ntfs_index_context *icx)
 {
 	return icx->parent_pos[icx->pindex];
 }
@@ -1503,7 +1581,7 @@ static int ntfs_ib_insert(ntfs_index_context *icx, INDEX_ENTRY *ie, VCN new_vcn)
 	
 	err = STATUS_OK;
 err_out:	
-	free(ib);
+	ntfs_free(ib);
 	return err;
 }
 
@@ -1656,7 +1734,7 @@ int ntfs_index_add_filename(ntfs_inode *ni, FILE_NAME_ATTR *fn, MFT_REF mref)
 	ntfs_index_ctx_put(icx);
 	errno = err;
 out:
-	free(ie);
+	ntfs_free(ie);
 	return ret;
 }
 
@@ -1697,7 +1775,7 @@ static int ntfs_ih_takeout(ntfs_index_context *icx, INDEX_HEADER *ih,
 
 	ret = ntfs_ie_add(icx, ie_roam);
 out:
-	free(ie_roam);
+	ntfs_free(ie_roam);
 	return ret;
 }
 
@@ -1791,7 +1869,7 @@ static int ntfs_index_rm_leaf(ntfs_index_context *icx)
 ok:	
 	ret = STATUS_OK;
 out:
-	free(ib);
+	ntfs_free(ib);
 	return ret;
 }
 
@@ -1897,9 +1975,9 @@ descend:
 
 	ret = STATUS_OK;
 out2:
-	free(ie);
+	ntfs_free(ie);
 out:
-	free(ib);
+	ntfs_free(ib);
 	return ret;
 }
 
@@ -2056,6 +2134,13 @@ static INDEX_ENTRY *ntfs_index_walk_down(INDEX_ENTRY *ie,
 			/* down from non-zero level */
 			
 			ictx->pindex++;
+			if (ictx->pindex >= MAX_PARENT_VCN) {
+				errno = EOPNOTSUPP;
+				ntfs_log_perror("Index is over %d level deep",
+						MAX_PARENT_VCN);
+				entry = (INDEX_ENTRY*)NULL;
+				break;
+			}
 		}
 		ictx->parent_pos[ictx->pindex] = 0;
 		ictx->parent_vcn[ictx->pindex] = vcn;
@@ -2088,14 +2173,20 @@ static INDEX_ENTRY *ntfs_index_walk_up(INDEX_ENTRY *ie,
 
 					/* we have reached the root */
 
-				free(ictx->ib);
+				ntfs_free(ictx->ib);
 				ictx->ib = (INDEX_BLOCK*)NULL;
 				ictx->is_in_root = TRUE;
 				/* a new search context is to be allocated */
 				if (ictx->actx)
-					free(ictx->actx);
+					ntfs_free(ictx->actx);
+				/* Cppcheck warning suppressed as it's not the
+				 * pointer itself that is passed to
+				 * 'ntfs_ir_lookup' but a pointer to the output
+				 * field where the newly allocated context will
+				 * be stored. This is a false positive. */
 				ictx->ir = ntfs_ir_lookup(ictx->ni,
 					ictx->name, ictx->name_len,
+				/* cppcheck-suppress [premium-useAfterFree] */
 					&ictx->actx);
 				if (ictx->ir)
 					entry = ntfs_ie_get_by_pos(

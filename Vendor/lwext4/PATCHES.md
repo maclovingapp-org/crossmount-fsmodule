@@ -34,6 +34,21 @@ Upstream: gkostka/lwext4 master 58bcf89 (see `VERSION`). Every change is marked
 | `src/ext4_extent.c` `ext4_new_meta_blocks` | When the caller asks for a count (data allocation), extend the first block into a run with `ext4_balloc_try_alloc_run`, capped at one initialized extent (32768 blocks) and the end of the volume | Speed: lwext4 allocated one block per extent operation. 1 GB sequential write went from 104 MB/s (CPU-bound) to ~760 MB/s; files are laid out in long extents. |
 | `src/ext4_crc32.c` `ext4_crc32c` | ARMv8 CRC32C instructions when `__ARM_FEATURE_CRC32` is defined (always on Apple silicon); table code otherwise | Speed; identical results (same reflected polynomial, no final inversion). |
 
+## Safety fixes taken from upstream (2026-12-24)
+
+The rest of upstream's changes since 58bcf89 are not included. These four were applied as they are (without their tests):
+
+| Upstream commit | Files | What |
+| --- | --- | --- |
+| `4cd3485` | `src/ext4_extent.c` | Checks extent headers against the buffer that holds them, and the tree root in the inode. A crafted disk could make the lookup read past the block (found here with `Tests/fuzz.sh`). |
+| `35a8dde` | `src/ext4.c`, `src/ext4_dir.c`, `src/ext4_dir_idx.c` | Checks directory entries before using them. |
+| `7a8b587` | `src/ext4_super.c` | Refuses 64bit volumes with group descriptors under 64 bytes. |
+| `03522be` | `src/ext4_fs.c`, `src/ext4_mkfs.c` | Refuses file system blocks smaller than the device's. |
+
+One more of our own, marked `CROSSMOUNT`: `src/ext4_balloc.c` refuses to free blocks outside the volume, or a
+group's own bitmap, when a damaged inode asks for it. (Referenced blocks can't be refused as well: removing an extent
+leaf frees it while it is still held.)
+
 ## Not used
 
 `ext4_xattr.c` is compiled (ext4.c's path API refers to it) but the backend has its own

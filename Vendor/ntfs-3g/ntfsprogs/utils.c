@@ -74,6 +74,7 @@
 /* #include "version.h" */
 #include "logging.h"
 #include "misc.h"
+#include "support.h"
 
 const char *ntfs_bugs = "Developers' email address: " NTFS_DEV_LIST "\n";
 const char *ntfs_gpl = "This program is free software, released under the GNU "
@@ -94,7 +95,7 @@ static const char *corrupt_volume_msg =
 "made to NTFS by this software.\n";
 
 static const char *hibernated_volume_msg =
-"The NTFS partition is hibernated. Please resume Windows and turned it \n"
+"The NTFS partition is hibernated. Please resume Windows and turn it \n"
 "off properly, so mounting could be done safely.\n";
 
 static const char *unclean_journal_msg =
@@ -170,7 +171,7 @@ int ntfs_mbstoucs_libntfscompat(const char *ins,
 				/* Doing a realloc instead of reusing tmpstr
 				 * because it emulates libntfs's mbstoucs more
 				 * closely. */
-				ntfschar *re_outs = realloc(*outs,
+				ntfschar *re_outs = ntfs_realloc(*outs,
 					sizeof(ntfschar)*(tmpstr_len + 1));
 				if(!re_outs)
 					tmpstr_len = -1;
@@ -184,7 +185,7 @@ int ntfs_mbstoucs_libntfscompat(const char *ins,
 					sizeof(ntfschar)*(tmpstr_len + 1));
 			}
 
-			free(tmpstr);
+			ntfs_free(tmpstr);
 		}
 
 		return tmpstr_len;
@@ -405,7 +406,7 @@ int utils_parse_size(const char *value, s64 *size, BOOL scale)
 int utils_parse_range(const char *string, s64 *start, s64 *finish, BOOL scale)
 {
 	s64 a, b;
-	char *middle;
+	const char *middle;
 
 	if (!string || !start || !finish) {
 		errno = EINVAL;
@@ -570,7 +571,7 @@ int utils_inode_get_name(ntfs_inode *inode, char *buffer, int bufsize)
 			parent     = le64_to_cpu(attr->parent_directory);
 
 			if (names[i]) {
-				free(names[i]);
+				ntfs_free(names[i]);
 				names[i] = NULL;
 			}
 
@@ -630,7 +631,7 @@ int utils_inode_get_name(ntfs_inode *inode, char *buffer, int bufsize)
 
 	/* Free all the allocated memory */
 	for (i = 0; i < max_path; i++)
-		free(names[i]);
+		ntfs_free(names[i]);
 
 	ntfs_log_debug("Pathname: %s\n", buffer);
 
@@ -694,7 +695,7 @@ int utils_attr_get_name(ntfs_volume *vol, ATTR_RECORD *attr, char *buffer, int b
 	}
 
 	len = snprintf(buffer, bufsize, "(%s)", name);
-	free(name);
+	ntfs_free(name);
 
 	if (len >= bufsize) {
 		ntfs_log_error("Attribute name was truncated.\n");
@@ -974,7 +975,10 @@ struct mft_search_ctx * mft_get_search_ctx(ntfs_volume *vol)
 		return NULL;
 	}
 
-	ctx = (struct mft_search_ctx*)calloc(1, sizeof *ctx);
+	ctx = (struct mft_search_ctx*)ntfs_calloc(sizeof *ctx);
+	if (!ctx) {
+		return NULL;
+	}
 
 	ctx->mft_num = -1;
 	ctx->vol = vol;
@@ -991,7 +995,7 @@ void mft_put_search_ctx(struct mft_search_ctx *ctx)
 		return;
 	if (ctx->inode)
 		ntfs_inode_close(ctx->inode);
-	free(ctx);
+	ntfs_free(ctx);
 }
 
 /**
@@ -1099,7 +1103,8 @@ int mft_next_record(struct mft_search_ctx *ctx)
 
 			ctx->flags_match |= FEMR_NOT_IN_USE;
 
-			ctx->inode = (ntfs_inode*)calloc(1, sizeof(*ctx->inode));
+			ctx->inode =
+				(ntfs_inode*)ntfs_calloc(sizeof(*ctx->inode));
 			if (!ctx->inode) {
 				ntfs_log_error("Out of memory.  Aborting.\n");
 				return -1;
@@ -1109,7 +1114,7 @@ int mft_next_record(struct mft_search_ctx *ctx)
 			ctx->inode->vol    = ctx->vol;
 			ctx->inode->mrec   = ntfs_malloc(ctx->vol->mft_record_size);
 			if (!ctx->inode->mrec) {
-				free(ctx->inode); // == ntfs_inode_close
+				ntfs_free(ctx->inode); // == ntfs_inode_close
 				return -1;
 			}
 

@@ -36,6 +36,10 @@ target_compile_options(cmfs PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-sig
 add_executable(cmfs-tool Tools/cmfs-tool.c)
 target_link_libraries(cmfs-tool PRIVATE cmfs)
 
+# Damages images in memory and runs the core on them (Tests/fuzz.sh). Built only when asked for.
+add_executable(cmfs-fuzz EXCLUDE_FROM_ALL Tests/cmfs-fuzz.c)
+target_link_libraries(cmfs-fuzz PRIVATE cmfs)
+
 include(cmake/ntfsprogs.cmake OPTIONAL)
 
 add_custom_command(

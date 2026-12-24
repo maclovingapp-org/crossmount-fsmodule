@@ -285,7 +285,7 @@ static int OLD_ntfs_volume_set_flags(ntfs_volume *vol, const le16 flags)
 err_out:
 	ntfs_attr_put_search_ctx(ctx);
 err_exit:
-	free(m);
+	ntfs_free(m);
 	return ret;
 }
 
@@ -456,15 +456,15 @@ static int fix_mftmirr(ntfs_volume *vol)
 	ntfs_log_info("\nProcessing $MFT and $MFTMirr...\n");
 
 	/* Load data from $MFT and $MFTMirr and compare the contents. */
-	m = (u8*)malloc(vol->mftmirr_size << vol->mft_record_size_bits);
+	m = (u8*)ntfs_malloc(vol->mftmirr_size << vol->mft_record_size_bits);
 	if (!m) {
 		ntfs_log_perror("Failed to allocate memory");
 		return -1;
 	}
-	m2 = (u8*)malloc(vol->mftmirr_size << vol->mft_record_size_bits);
+	m2 = (u8*)ntfs_malloc(vol->mftmirr_size << vol->mft_record_size_bits);
 	if (!m2) {
 		ntfs_log_perror("Failed to allocate memory");
-		free(m);
+		ntfs_free(m);
 		return -1;
 	}
 
@@ -590,8 +590,8 @@ static int fix_mftmirr(ntfs_volume *vol)
 			"successfully.\n");
 	ret = 0;
 error_exit:
-	free(m);
-	free(m2);
+	ntfs_free(m);
+	ntfs_free(m2);
 	return ret;
 }
 
@@ -693,7 +693,7 @@ static int fix_upcase(ntfs_volume *vol)
 		errno = EINVAL;
 		goto error_exit;
 	}
-	upcase_len = na->data_size >> 1;
+	upcase_len = (u32)(na->data_size >> 1);
 	upcase = (ntfschar*)ntfs_malloc(na->data_size);
 	if (!upcase)
 		goto error_exit;
@@ -720,14 +720,14 @@ static int fix_upcase(ntfs_volume *vol)
 			res = rewrite_upcase(vol, na);
 			/* free the bad upcase record */
 			if (!res)
-				free(upcase);
+				ntfs_free(upcase);
 		} else {
 			/* keep the default upcase but return an error */
-			free(upcase);
+			ntfs_free(upcase);
 		}
 	} else {
 			/* accept the upcase table read from $UpCase */
-		free(vol->upcase);
+		ntfs_free(vol->upcase);
 		vol->upcase = upcase;
 		vol->upcase_len = upcase_len;
 		res = 0;
@@ -853,7 +853,7 @@ static BOOL short_mft_selfloc_condition(struct MFT_SELF_LOCATED *selfloc)
 					selfloc->mft_ref0
 						= ((MFT_REF)seqn) << 48;
 				}
-				free(rl);
+				ntfs_free(rl);
 			}
 		}
 	}
@@ -878,7 +878,7 @@ static BOOL attrlist_selfloc_condition(struct MFT_SELF_LOCATED *selfloc)
 	runlist_element *rl;
 	VCN vcn;
 	leVCN levcn;
-	u32 length;
+	s64 length;
 	int ok;
 
 	ok = FALSE;
@@ -1186,10 +1186,10 @@ static int fix_self_located_mft(ntfs_volume *vol)
 	ntfs_log_info("Checking for self-located MFT segment... ");
 	res = -1;
 	selfloc.vol = vol;
-	selfloc.mft0 = (MFT_RECORD*)malloc(vol->mft_record_size);
-	selfloc.mft1 = (MFT_RECORD*)malloc(vol->mft_record_size);
-	selfloc.mft2 = (MFT_RECORD*)malloc(vol->mft_record_size);
-	selfloc.attrlist = (ATTR_LIST_ENTRY*)malloc(vol->cluster_size);
+	selfloc.mft0 = (MFT_RECORD*)ntfs_malloc(vol->mft_record_size);
+	selfloc.mft1 = (MFT_RECORD*)ntfs_malloc(vol->mft_record_size);
+	selfloc.mft2 = (MFT_RECORD*)ntfs_malloc(vol->mft_record_size);
+	selfloc.attrlist = (ATTR_LIST_ENTRY*)ntfs_malloc(vol->cluster_size);
 	if (selfloc.mft0 && selfloc.mft1 && selfloc.mft2
 	    && selfloc.attrlist) {
 		if (short_mft_selfloc_condition(&selfloc)
@@ -1204,10 +1204,10 @@ static int fix_self_located_mft(ntfs_volume *vol)
 			ntfs_log_info(OK);
 			res = -1;
 		}
-		free(selfloc.mft0);
-		free(selfloc.mft1);
-		free(selfloc.mft2);
-		free(selfloc.attrlist);
+		ntfs_free(selfloc.mft0);
+		ntfs_free(selfloc.mft1);
+		ntfs_free(selfloc.mft2);
+		ntfs_free(selfloc.attrlist);
 	}
 	return (res);
 }
@@ -1371,8 +1371,8 @@ static int check_alternate_boot(ntfs_volume *vol)
 	int res;
 
 	res = -1;
-	full_bs = (char*)malloc(vol->sector_size);
-	alt_bs = (char*)malloc(vol->sector_size);
+	full_bs = (char*)ntfs_malloc(vol->sector_size);
+	alt_bs = (char*)ntfs_malloc(vol->sector_size);
 	if (!full_bs || !alt_bs) {
 		ntfs_log_info("Error : failed to allocate memory\n");
 		goto error_exit;
@@ -1421,8 +1421,8 @@ static int check_alternate_boot(ntfs_volume *vol)
 	} else {
 		ntfs_log_info("Error : could not read the boot sector again\n");
 	}
-	free(full_bs);
-	free(alt_bs);
+	ntfs_free(full_bs);
+	ntfs_free(alt_bs);
 
 error_exit :
 	return (res);
@@ -1493,7 +1493,7 @@ static int fix_startup(struct ntfs_device *dev, unsigned long flags)
 	sector_size = ntfs_device_sector_size_get(dev);
 	if (sector_size <= 0)
 		sector_size = DEFAULT_SECTOR_SIZE;
-	full_bs = (char*)malloc(sector_size);
+	full_bs = (char*)ntfs_malloc(sector_size);
 	if (!full_bs)
 		goto error_exit;
 	/* Now read the bootsector. */
@@ -1536,10 +1536,10 @@ error_exit:
 		}
 	}
 	eo = errno;
-	free(full_bs);
+	ntfs_free(full_bs);
 	if (vol) {
-		free(vol->upcase);
-		free(vol);
+		ntfs_free(vol->upcase);
+		ntfs_free(vol);
 	}
 	if (dev_open) {
 		(dev->d_ops->close)(dev);

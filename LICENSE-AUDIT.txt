@@ -146,4 +146,5 @@ GPL-2.0-or-later Extension/CrossmountFileSystem.swift
 GPL-2.0-or-later Extension/CrossmountVolume.swift
 GPL-2.0-or-later Extension/Support.swift
 GPL-2.0-or-later Tools/cmfs-tool.c
+GPL-2.0-or-later Tests/cmfs-fuzz.c
 GPL-2.0-or-later Tests/ntfs-fixture.c

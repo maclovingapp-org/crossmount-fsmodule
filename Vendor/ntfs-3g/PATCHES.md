@@ -1,7 +1,7 @@
-# Patches to the vendored ntfs-3g 2022.10.3
+# Patches to the vendored ntfs-3g 2026.12.17
 
 The sources under `libntfs-3g/`, `include/ntfs-3g/` and `ntfsprogs/` are upstream
-tuxera/ntfs-3g tag 2022.10.3 (commit 78414d93613532fd82f3a82aba5d4a1c32898781) except for the
+tuxera/ntfs-3g tag 2026.12.17 (commit 54f904ce9ac2abcbc357bc67cebc9eb521f34279) except for the
 changes listed here. `config.h` is not upstream: it is hand-written for macOS 26+ on arm64
 (there is no autotools run) and documents its own choices.
 
